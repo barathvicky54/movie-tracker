@@ -803,7 +803,7 @@ export default function App() {
                   </h2>
                   {!tmdbConfigured && (
                     <span className="text-xs text-amber-300/90">
-                      Add <code className="font-mono text-amber-200">TMDB_API_KEY</code> in Settings → Secrets for live TMDB search & OTT providers.
+                      Add <code className="font-mono text-amber-200">VITE_TMDB_READ_TOKEN</code> in your environment variables for live TMDB search & OTT providers.
                     </span>
                   )}
                   {searchError && (
