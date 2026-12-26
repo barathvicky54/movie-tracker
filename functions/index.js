@@ -43,7 +43,9 @@ async function sendToUser(uid, notification, data = {}) {
     data,
     webpush: {
       fcmOptions: {
-        link: data.movieId ? `/?movie=${encodeURIComponent(data.movieId)}` : '/',
+        link: data.movieId
+          ? `/?type=${data.mediaType === 'tv' ? 'tv' : 'movie'}&id=${encodeURIComponent(data.movieId)}`
+          : '/',
       },
     },
   });
@@ -111,6 +113,7 @@ exports.sendWeekendWatchlistReminders = onSchedule(
 
       const delivered = await sendToUser(uid, msg, {
         movieId: String(pickData.movie?.tmdbId || pickData.movieId || ''),
+        mediaType: pickData.mediaType === 'tv' || pickData.movie?.mediaType === 'tv' ? 'tv' : 'movie',
         type: 'weekend',
       });
 
@@ -152,6 +155,7 @@ exports.dispatchDueMovieReminders = onSchedule('* * * * *', async () => {
       },
       {
         movieId: String(data.movieId || ''),
+        mediaType: data.mediaType === 'tv' ? 'tv' : 'movie',
         type: 'custom_reminder',
       }
     );

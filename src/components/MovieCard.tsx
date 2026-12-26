@@ -58,14 +58,13 @@ export function MovieCard({
           <span>{movie.rating.toFixed(1)}</span>
         </div>
 
-        {/* Active Reminder or Watched Marker */}
-        {isWatched && variant === 'watched' && (
+        {/* Active Reminder, Watched, or Web Series Marker */}
+        {isWatched && variant === 'watched' ? (
           <div className="absolute top-3 left-3 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-500/20 backdrop-blur-md border border-emerald-400/35 text-[11px] font-medium text-emerald-200">
             <Check className="w-3 h-3" />
             <span>Watched</span>
           </div>
-        )}
-        {hasUpcomingReminder && variant === 'watchlist' && (
+        ) : hasUpcomingReminder && variant === 'watchlist' ? (
           <div
             title={`Reminder set for ${new Date(activeReminder!.remindAt).toLocaleString()}`}
             className="absolute top-3 left-3 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-500/25 backdrop-blur-md border border-amber-400/40 text-[10px] font-medium text-amber-100"
@@ -73,7 +72,11 @@ export function MovieCard({
             <Bell className="w-3 h-3 fill-amber-300 text-amber-300" />
             <span>Set</span>
           </div>
-        )}
+        ) : movie.mediaType === 'tv' ? (
+          <div className="absolute top-3 left-3 inline-flex items-center px-2 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-[10px] font-semibold tracking-wide text-sky-200 uppercase">
+            Series
+          </div>
+        ) : null}
 
         {/* Hover Liquid-Glass Overlay (Discover view) */}
         {variant === 'discover' && (
@@ -144,9 +147,13 @@ export function MovieCard({
               {movie.title}
             </h3>
             <div className="mt-0.5 sm:mt-1 flex items-center gap-1.5 text-[11px] sm:text-xs text-zinc-400">
-              <span className="tabular-nums">{movie.year}</span>
+              <span className="tabular-nums">{movie.year || '—'}</span>
               <span aria-hidden="true">·</span>
-              <span className="truncate">{movie.genres[0]}</span>
+              <span className="truncate">
+                {movie.mediaType === 'tv'
+                  ? movie.genres[0] || 'Series'
+                  : movie.genres[0] || 'Movie'}
+              </span>
             </div>
           </button>
 

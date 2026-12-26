@@ -1,3 +1,7 @@
+export type MediaType = 'movie' | 'tv';
+
+export type MediaFilter = 'all' | 'movie' | 'tv';
+
 export type TabId = 'home' | 'watchlist' | 'watched';
 
 export type SortOption = 'dateAdded' | 'rating' | 'ratingLow' | 'year' | 'title';
@@ -8,6 +12,7 @@ export interface MovieReminder {
   id: string;
   userId: string;
   movieId: string;
+  mediaType?: MediaType;
   movieTitle: string;
   remindAt: number;
   sent: boolean;
@@ -17,6 +22,7 @@ export interface MovieReminder {
 export interface MovieReview {
   id: string;
   movieId: string;
+  mediaType?: MediaType;
   userId: string;
   userName: string;
   userEmail: string;
@@ -56,6 +62,7 @@ export interface WatchProvidersData {
 export interface Movie {
   id: string;
   tmdbId?: number;
+  mediaType?: MediaType;
   source?: 'tmdb' | 'local';
   title: string;
   tagline: string;
@@ -64,6 +71,8 @@ export interface Movie {
   votes: string;
   runtime: string;
   runtimeMinutes: number;
+  seasonsCount?: number;
+  episodesCount?: number;
   genres: string[];
   director: string;
   cast: string[];
@@ -84,6 +93,7 @@ export interface Movie {
 
 export interface ListEntry {
   movieId: string;
+  mediaType?: MediaType;
   addedAt: number;
   movie?: Movie;
 }

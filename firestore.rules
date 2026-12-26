@@ -42,13 +42,14 @@ service cloud.firestore {
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.movieId is string
         && request.resource.data.movieTitle is string
-        && request.resource.data.remindAt is number;
+        && request.resource.data.remindAt is number
+        && (!('mediaType' in request.resource.data) || request.resource.data.mediaType in ['movie', 'tv']);
       allow update, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
     }
 
-    // Public Star Ratings & Reviews keyed by TMDB movie ID
+    // Public Star Ratings & Reviews keyed by media ID (`<id>` for movies, `tv_<id>` for series)
     match /reviews/{movieId}/items/{reviewId} {
-      // Anyone can read public movie reviews
+      // Anyone can read public movie/series reviews
       allow read: if true;
 
       // Signed-in users can create reviews strictly attributed to their own UID
@@ -60,7 +61,8 @@ service cloud.firestore {
         && request.resource.data.rating <= 5
         && request.resource.data.comment is string
         && request.resource.data.comment.size() >= 1
-        && request.resource.data.comment.size() <= 1000;
+        && request.resource.data.comment.size() <= 1000
+        && (!('mediaType' in request.resource.data) || request.resource.data.mediaType in ['movie', 'tv']);
 
       // Users can update or delete ONLY their own reviews
       allow update, delete: if isSignedIn() && resource.data.userId == request.auth.uid;

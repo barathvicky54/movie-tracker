@@ -369,28 +369,36 @@ export const MOCK_MOVIES = [
 ];
 
 /**
- * Fetch trending movies from the secure backend TMDB proxy.
- * Returns `{ movies, configured, source }` so the UI can show live status cleanly.
+ * Fetch trending movies and/or web series from the secure backend TMDB proxy.
  */
-export async function fetchTrendingMovies() {
+export async function fetchTrendingMovies(mediaFilter = 'all') {
   try {
-    const res = await fetch(`${TMDB_PROXY_BASE}/trending`);
+    const res = await fetch(`${TMDB_PROXY_BASE}/trending?type=${encodeURIComponent(mediaFilter)}`);
     if (!res.ok) {
       return { movies: MOCK_MOVIES, configured: true, error: true };
     }
     const data = await res.json();
     if (!data.configured || !Array.isArray(data.results) || data.results.length === 0) {
-      return { movies: MOCK_MOVIES, configured: Boolean(data.configured), error: false };
+      const localFiltered =
+        mediaFilter === 'tv' ? [] : MOCK_MOVIES.map((m) => ({ ...m, mediaType: 'movie' }));
+      return {
+        movies: mediaFilter === 'all' ? MOCK_MOVIES : localFiltered,
+        configured: Boolean(data.configured),
+        error: false,
+      };
     }
-    // Keep top curated spotlight hero titles blended cleanly if trending lacks art
     const curatedSpotlights = MOCK_MOVIES.filter((m) => m.isSpotlight);
     const live = data.results.map((m, idx) => ({
       ...m,
+      mediaType: m.mediaType === 'tv' ? 'tv' : 'movie',
       isSpotlight: idx < 3 && Boolean(m.backdropUrl),
     }));
     return {
       movies: live,
-      spotlights: live.filter((m) => m.isSpotlight).length >= 2 ? live.filter((m) => m.isSpotlight) : curatedSpotlights,
+      spotlights:
+        live.filter((m) => m.isSpotlight).length >= 2
+          ? live.filter((m) => m.isSpotlight)
+          : curatedSpotlights,
       configured: true,
       error: false,
     };
@@ -399,28 +407,26 @@ export async function fetchTrendingMovies() {
   }
 }
 
-/**
- * Legacy helper retained for convenience.
- */
 export async function fetchMovies() {
-  const result = await fetchTrendingMovies();
+  const result = await fetchTrendingMovies('all');
   return result.movies;
 }
 
 /**
- * Search movies live through the backend TMDB proxy.
+ * Search movies & web series live through the backend TMDB proxy (`/search/multi`, `/search/movie`, `/search/tv`).
  */
-export async function searchMoviesLive(query, signal) {
+export async function searchMoviesLive(query, signal, mediaFilter = 'all') {
   const clean = query.trim();
   if (!clean) {
     return { configured: true, results: [], totalResults: 0, error: null };
   }
 
   try {
-    const res = await fetch(
-      `${TMDB_PROXY_BASE}/search?query=${encodeURIComponent(clean)}`,
-      { signal }
-    );
+    const params = new URLSearchParams({
+      query: clean,
+      type: mediaFilter,
+    });
+    const res = await fetch(`${TMDB_PROXY_BASE}/search?${params.toString()}`, { signal });
     if (!res.ok) {
       return {
         configured: true,
@@ -450,15 +456,15 @@ export async function searchMoviesLive(query, signal) {
 }
 
 /**
- * Discover movies via backend TMDB proxy using official genre ID and sort option.
+ * Discover movies and/or web series via backend TMDB proxy using official genre ID, sort option, and media type.
  */
-export async function discoverMoviesByGenre(genreName = 'All', sortKey = 'popular') {
+export async function discoverMoviesByGenre(genreName = 'All', sortKey = 'popular', mediaFilter = 'all') {
   const genreEntry = TMDB_GENRES.find((g) => g.name === genreName);
   const genreId = genreEntry && genreEntry.id !== 'All' ? genreEntry.id : '';
   const sortBy = SORT_TO_TMDB[sortKey] || 'popularity.desc';
 
   try {
-    const params = new URLSearchParams({ sortBy });
+    const params = new URLSearchParams({ sortBy, type: mediaFilter });
     if (genreId) params.set('genreId', genreId);
     const res = await fetch(`${TMDB_PROXY_BASE}/discover?${params.toString()}`);
     if (!res.ok) {
@@ -476,12 +482,13 @@ export async function discoverMoviesByGenre(genreName = 'All', sortKey = 'popula
 }
 
 /**
- * Hydrate full TMDB movie details (director, top cast, runtime, YouTube trailer, watch providers).
+ * Hydrate full TMDB movie or TV series details (credits, trailer, watch providers).
  */
-export async function fetchMovieDetails(tmdbId) {
+export async function fetchMediaDetails(tmdbId, mediaType = 'movie') {
+  const safeType = mediaType === 'tv' ? 'tv' : 'movie';
   if (!tmdbId || !/^\d+$/.test(String(tmdbId))) return null;
   try {
-    const res = await fetch(`${TMDB_PROXY_BASE}/movie/${tmdbId}`);
+    const res = await fetch(`${TMDB_PROXY_BASE}/details/${safeType}/${tmdbId}`);
     if (!res.ok) return null;
     const data = await res.json();
     return data.configured && data.movie ? data.movie : null;
@@ -490,12 +497,18 @@ export async function fetchMovieDetails(tmdbId) {
   }
 }
 
+export async function fetchMovieDetails(tmdbId, mediaType = 'movie') {
+  return fetchMediaDetails(tmdbId, mediaType);
+}
+
 /**
- * Local filter across title, genre, director, cast, and release year.
+ * Local filter across title, genre, director, cast, release year, and mediaType.
  */
-export function filterMovies(movies, query, selectedGenre = 'All') {
+export function filterMovies(movies, query, selectedGenre = 'All', mediaFilter = 'all') {
   const q = query.trim().toLowerCase();
   return movies.filter((movie) => {
+    const type = movie.mediaType === 'tv' ? 'tv' : 'movie';
+    if (mediaFilter !== 'all' && type !== mediaFilter) return false;
     const matchesGenre =
       selectedGenre === 'All' || movie.genres.includes(selectedGenre);
     if (!matchesGenre) return false;

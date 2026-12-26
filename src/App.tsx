@@ -4,7 +4,7 @@ import {
   fetchTrendingMovies,
   discoverMoviesByGenre,
   searchMoviesLive,
-  fetchMovieDetails,
+  fetchMediaDetails,
   filterMovies,
   MOCK_MOVIES,
 } from './services/movieApi';
@@ -28,10 +28,11 @@ import {
   loadUserSearchHistory,
   saveUserSearchHistory,
 } from './services/firebaseConfig';
-import { shareMovieLink } from './utils/shareMovie';
+import { getMediaType, shareMovieLink } from './utils/shareMovie';
 import type {
   DiscoverSortOption,
   ListEntry,
+  MediaFilter,
   Movie,
   MovieReminder,
   TabId,
@@ -72,6 +73,7 @@ export default function App() {
   const [spotlightIndex, setSpotlightIndex] = useState(0);
   const [query, setQuery] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('All');
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [discoverSort, setDiscoverSort] = useState<DiscoverSortOption>('popular');
 
   // Strictly isolated per-user state — always starts completely EMPTY (0 items)
@@ -109,14 +111,18 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Load initial trending movies
+  // Load trending movies & web series whenever mediaFilter returns to default browse
   useEffect(() => {
+    if (query.trim() || selectedGenre !== 'All' || discoverSort !== 'popular') return;
+
     let active = true;
-    fetchTrendingMovies().then((result) => {
+    setIsSearching(true);
+    fetchTrendingMovies(mediaFilter).then((result) => {
       if (!active) return;
+      setIsSearching(false);
       setTmdbConfigured(result.configured);
       setCatalogMovies(result.movies as Movie[]);
-      if (result.spotlights && result.spotlights.length > 0) {
+      if (result.spotlights && result.spotlights.length > 0 && mediaFilter === 'all') {
         setSpotlightMovies(result.spotlights as Movie[]);
         setSpotlightIndex(0);
       }
@@ -124,27 +130,27 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [mediaFilter, query, selectedGenre, discoverSort]);
 
-  // Live TMDB discover when genre/sort changes (without active search text)
+  // Live TMDB discover when genre, sort, or mediaFilter changes (without active search text)
   useEffect(() => {
     if (query.trim()) return;
     if (selectedGenre === 'All' && discoverSort === 'popular') return;
 
     let active = true;
     setIsSearching(true);
-    discoverMoviesByGenre(selectedGenre, discoverSort).then((res) => {
+    discoverMoviesByGenre(selectedGenre, discoverSort, mediaFilter).then((res) => {
       if (!active) return;
       setIsSearching(false);
       setTmdbConfigured(res.configured);
-      if (res.configured && res.results.length > 0) {
+      if (res.configured) {
         setCatalogMovies(res.results as Movie[]);
       }
     });
     return () => {
       active = false;
     };
-  }, [selectedGenre, discoverSort, query]);
+  }, [selectedGenre, discoverSort, mediaFilter, query]);
 
   // Strict user-specific auth listener, Firestore lists, reminders, and first-time welcome modal
   useEffect(() => {
@@ -212,10 +218,12 @@ export default function App() {
       reminders.forEach((rem) => {
         if (!rem.sent && rem.remindAt <= now) {
           markReminderSent(user.uid, rem.id);
-          const title = `Movie reminder: ${rem.movieTitle}`;
+          const safeType = rem.mediaType === 'tv' ? 'tv' : 'movie';
+          const label = safeType === 'tv' ? 'Series' : 'Movie';
+          const title = `${label} reminder: ${rem.movieTitle}`;
           const body = `Time to watch ${rem.movieTitle} on Cine Vault!`;
           pushToast(title, 'Scheduled reminder triggered', 'info');
-          showBrowserNotification(title, body, rem.movieId);
+          showBrowserNotification(title, body, rem.movieId, safeType);
         }
       });
     };
@@ -241,7 +249,7 @@ export default function App() {
       setIsSearching(true);
       setSearchError(null);
       try {
-        const res = await searchMoviesLive(clean, controller.signal);
+        const res = await searchMoviesLive(clean, controller.signal, mediaFilter);
         setTmdbConfigured(res.configured);
         if (res.configured) {
           setLiveSearchResults(res.results as Movie[]);
@@ -267,7 +275,7 @@ export default function App() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, mediaFilter]);
 
   // Subtle automatic spotlight rotation on Home
   useEffect(() => {
@@ -294,7 +302,7 @@ export default function App() {
 
       if (needsHydration && movie.tmdbId) {
         setLoadingMovieDetails(true);
-        const hydrated = (await fetchMovieDetails(movie.tmdbId)) as Movie | null;
+        const hydrated = (await fetchMediaDetails(movie.tmdbId, getMediaType(movie))) as Movie | null;
         setLoadingMovieDetails(false);
         if (hydrated) {
           setDetailCache((prev) => ({ ...prev, [hydrated.id]: hydrated }));
@@ -307,11 +315,13 @@ export default function App() {
     [detailCache]
   );
 
-  // Deep-link support (`?movie=TMDB_ID` or `#movie=...`) so shared links open directly to that movie
+  // Deep-link support (`?type=tv&id=TMDB_ID`, `?type=movie&id=TMDB_ID`, legacy `?movie=...` / `#movie=...`)
   useEffect(() => {
     if (deepLinkHandledRef.current) return;
     const params = new URLSearchParams(window.location.search);
-    let rawId = params.get('movie');
+    const typeParam = params.get('type');
+    const rawType: 'movie' | 'tv' = typeParam === 'tv' ? 'tv' : 'movie';
+    let rawId = params.get('id') || params.get('movie');
     if (!rawId && window.location.hash.startsWith('#movie=')) {
       rawId = window.location.hash.slice(7);
     }
@@ -320,7 +330,7 @@ export default function App() {
     deepLinkHandledRef.current = true;
 
     const curated = (MOCK_MOVIES as Movie[]).find(
-      (m) => m.id === rawId || (m.tmdbId && String(m.tmdbId) === rawId)
+      (m) => m.id === rawId || (m.tmdbId && String(m.tmdbId) === rawId && getMediaType(m) === rawType)
     );
     if (curated) {
       handleOpenMovie(curated);
@@ -329,12 +339,12 @@ export default function App() {
 
     if (/^\d{1,12}$/.test(rawId)) {
       setLoadingMovieDetails(true);
-      fetchMovieDetails(rawId).then((hydrated) => {
+      fetchMediaDetails(rawId, rawType).then((hydrated) => {
         setLoadingMovieDetails(false);
         if (hydrated) {
-          const movieObj = hydrated as Movie;
-          setDetailCache((prev) => ({ ...prev, [movieObj.id]: movieObj }));
-          setSelectedMovie(movieObj);
+          const mediaObj = hydrated as Movie;
+          setDetailCache((prev) => ({ ...prev, [mediaObj.id]: mediaObj }));
+          setSelectedMovie(mediaObj);
         }
       });
     }
@@ -343,10 +353,12 @@ export default function App() {
   const filteredMovies = useMemo(() => {
     const list =
       liveSearchResults !== null
-        ? liveSearchResults.filter(
-            (movie) => selectedGenre === 'All' || movie.genres.includes(selectedGenre)
-          )
-        : (filterMovies(catalogMovies, query, selectedGenre) as Movie[]);
+        ? liveSearchResults.filter((movie) => {
+            const matchesMedia = mediaFilter === 'all' || getMediaType(movie) === mediaFilter;
+            const matchesGenre = selectedGenre === 'All' || movie.genres.includes(selectedGenre);
+            return matchesMedia && matchesGenre;
+          })
+        : (filterMovies(catalogMovies, query, selectedGenre, mediaFilter) as Movie[]);
 
     return [...list].sort((a, b) => {
       switch (discoverSort) {
@@ -361,7 +373,7 @@ export default function App() {
           return 0;
       }
     });
-  }, [liveSearchResults, catalogMovies, query, selectedGenre, discoverSort]);
+  }, [liveSearchResults, catalogMovies, query, selectedGenre, mediaFilter, discoverSort]);
 
   const allKnownMovies = useMemo(() => {
     const map = new Map<string, Movie>();
@@ -383,13 +395,13 @@ export default function App() {
   const watchlistIds = useMemo(() => new Set(watchlist.map((e) => e.movieId)), [watchlist]);
   const watchedIds = useMemo(() => new Set(watched.map((e) => e.movieId)), [watched]);
 
-  const remindersByMovieId = useMemo(() => {
+  const remindersByKey = useMemo(() => {
     const map: Record<string, MovieReminder> = {};
     reminders.forEach((rem) => {
-      map[rem.movieId] = rem;
-      // Also map tmdb-prefixed or raw IDs cleanly
+      const type = rem.mediaType === 'tv' ? 'tv' : 'movie';
+      map[`${type}:${rem.movieId}`] = rem;
       if (/^\d+$/.test(rem.movieId)) {
-        map[`tmdb-${rem.movieId}`] = rem;
+        map[type === 'tv' ? `${type}:tmdb-tv-${rem.movieId}` : `${type}:tmdb-${rem.movieId}`] = rem;
       }
     });
     return map;
@@ -495,7 +507,8 @@ export default function App() {
         user.uid,
         targetId,
         movie.title,
-        remindAtMs
+        remindAtMs,
+        getMediaType(movie)
       )) as MovieReminder | null;
 
       if (saved) {
@@ -712,17 +725,27 @@ export default function App() {
     if (liveSearchResults !== null) {
       return `${filteredMovies.length} shown${liveTotalResults > filteredMovies.length ? ` of ${liveTotalResults.toLocaleString()}` : ''} TMDB results`;
     }
-    return `${filteredMovies.length} ${filteredMovies.length === 1 ? 'film' : 'films'} available`;
-  }, [isSearching, liveSearchResults, liveTotalResults, filteredMovies.length]);
+    const noun =
+      mediaFilter === 'movie'
+        ? filteredMovies.length === 1 ? 'movie' : 'movies'
+        : mediaFilter === 'tv'
+          ? 'web series'
+          : filteredMovies.length === 1 ? 'title' : 'titles';
+    return `${filteredMovies.length} ${noun} available`;
+  }, [isSearching, liveSearchResults, liveTotalResults, filteredMovies.length, mediaFilter]);
 
-  const getReminderForMovie = (movie: Movie | null): MovieReminder | null => {
-    if (!movie) return null;
-    return (
-      remindersByMovieId[movie.id] ||
-      (movie.tmdbId ? remindersByMovieId[String(movie.tmdbId)] : null) ||
-      null
-    );
-  };
+  const getReminderForMovie = useCallback(
+    (movie: Movie | null): MovieReminder | null => {
+      if (!movie) return null;
+      const type = getMediaType(movie);
+      return (
+        remindersByKey[`${type}:${movie.id}`] ||
+        (movie.tmdbId ? remindersByKey[`${type}:${movie.tmdbId}`] : null) ||
+        null
+      );
+    },
+    [remindersByKey]
+  );
 
   return (
     <div className="relative min-h-screen bg-[#050505] text-zinc-100 overflow-x-clip">
@@ -771,8 +794,12 @@ export default function App() {
                     {liveSearchResults !== null
                       ? `Results for “${query.trim()}”`
                       : selectedGenre !== 'All'
-                        ? `${selectedGenre} Movies`
-                        : 'Discover Cinema'}
+                        ? `${selectedGenre} ${mediaFilter === 'tv' ? 'Web Series' : mediaFilter === 'movie' ? 'Movies' : 'Titles'}`
+                        : mediaFilter === 'tv'
+                          ? 'Trending Web Series'
+                          : mediaFilter === 'movie'
+                            ? 'Trending Movies'
+                            : 'Discover Cinema & Series'}
                   </h2>
                   {!tmdbConfigured && (
                     <span className="text-xs text-amber-300/90">
@@ -795,6 +822,8 @@ export default function App() {
                   genres={GENRE_NAMES}
                   selectedGenre={selectedGenre}
                   onGenreChange={setSelectedGenre}
+                  mediaFilter={mediaFilter}
+                  onMediaFilterChange={setMediaFilter}
                   sortBy={discoverSort}
                   onSortChange={setDiscoverSort}
                   resultCount={filteredMovies.length}
@@ -806,16 +835,17 @@ export default function App() {
               {filteredMovies.length === 0 ? (
                 <div className="rounded-3xl glass-surface py-16 sm:py-20 px-6 text-center">
                   <p className="font-display text-lg font-medium text-white">
-                    {isSearching ? 'Searching TMDB catalog...' : 'No matching films found'}
+                    {isSearching ? 'Searching TMDB catalog...' : 'No matching titles found'}
                   </p>
                   <p className="mt-1.5 text-sm text-zinc-400">
-                    Try searching a different title, director, release year, or genre.
+                    Try switching between All, Movies, and Web Series or adjusting your search.
                   </p>
                   <button
                     type="button"
                     onClick={() => {
                       setQuery('');
                       setSelectedGenre('All');
+                      setMediaFilter('all');
                       setDiscoverSort('popular');
                     }}
                     className="mt-6 px-5 py-2.5 rounded-full glass-button text-xs font-medium text-white cursor-pointer"
@@ -850,7 +880,7 @@ export default function App() {
             allMovies={allKnownMovies}
             watchlistCount={watchlist.length}
             watchedCount={watched.length}
-            remindersByMovieId={remindersByMovieId}
+            getReminderForMovie={getReminderForMovie}
             notificationsEnabled={notificationsEnabled}
             isInWatchlist={isInWatchlist}
             isWatched={isWatched}
@@ -873,7 +903,7 @@ export default function App() {
             allMovies={allKnownMovies}
             watchlistCount={watchlist.length}
             watchedCount={watched.length}
-            remindersByMovieId={remindersByMovieId}
+            getReminderForMovie={getReminderForMovie}
             notificationsEnabled={notificationsEnabled}
             isInWatchlist={isInWatchlist}
             isWatched={isWatched}

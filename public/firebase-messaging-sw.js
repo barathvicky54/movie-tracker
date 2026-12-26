@@ -27,13 +27,14 @@ messaging.onBackgroundMessage((payload) => {
     payload.data?.body ||
     'Your weekend movie night awaits! Check your Watchlist.';
   const movieId = payload.data?.movieId || '';
+  const mediaType = payload.data?.mediaType === 'tv' ? 'tv' : 'movie';
 
   self.registration.showNotification(title, {
     body,
     icon: '/favicon.ico',
     badge: '/favicon.ico',
     data: {
-      url: movieId ? `/?movie=${encodeURIComponent(movieId)}` : '/',
+      url: movieId ? `/?type=${mediaType}&id=${encodeURIComponent(movieId)}` : '/',
     },
   });
 });

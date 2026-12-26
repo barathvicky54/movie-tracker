@@ -1,22 +1,38 @@
 import type { Movie } from '../types/movie';
 
+export function getMediaType(movie: Movie): 'movie' | 'tv' {
+  return movie.mediaType === 'tv' ? 'tv' : 'movie';
+}
+
+export function getReviewDocKey(movie: Movie): string {
+  const type = getMediaType(movie);
+  if (movie.tmdbId) {
+    return type === 'tv' ? `tv_${movie.tmdbId}` : String(movie.tmdbId);
+  }
+  return movie.id;
+}
+
 export function buildMovieShareUrl(movie: Movie): string {
+  const type = getMediaType(movie);
   const shareId = movie.tmdbId ? String(movie.tmdbId) : movie.id;
   const url = new URL(window.location.origin + window.location.pathname);
-  url.searchParams.set('movie', shareId);
+  url.searchParams.set('type', type);
+  url.searchParams.set('id', shareId);
   return url.toString();
 }
 
 export function buildWhatsAppShareUrl(movie: Movie): string {
   const link = buildMovieShareUrl(movie);
-  const text = `Check out "${movie.title}" (${movie.year}) on Cine Vault — ${link}`;
+  const label = getMediaType(movie) === 'tv' ? 'series' : 'movie';
+  const text = `Check out the ${label} "${movie.title}" (${movie.year}) on Cine Vault — ${link}`;
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
 export async function shareMovieLink(movie: Movie): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
   const url = buildMovieShareUrl(movie);
+  const label = getMediaType(movie) === 'tv' ? 'Web Series' : 'Movie';
   const shareData = {
-    title: `${movie.title} — Cine Vault`,
+    title: `${movie.title} (${label}) — Cine Vault`,
     text: `Check out "${movie.title}" (${movie.year}) on Cine Vault`,
     url,
   };
@@ -29,7 +45,6 @@ export async function shareMovieLink(movie: Movie): Promise<'shared' | 'copied' 
       if ((err as Error)?.name === 'AbortError') {
         return 'cancelled';
       }
-      // Fall through to clipboard copy
     }
   }
 
@@ -39,7 +54,7 @@ export async function shareMovieLink(movie: Movie): Promise<'shared' | 'copied' 
       return 'copied';
     }
   } catch {
-    // Fall through to legacy textarea copy
+    // Fall through
   }
 
   try {

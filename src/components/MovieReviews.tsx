@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Star, Trash2, MessageSquare, Send, Loader2 } from 'lucide-react';
-import type { MovieReview, UserProfile } from '../types/movie';
+import type { MediaType, MovieReview, UserProfile } from '../types/movie';
 import {
   subscribeToMovieReviews,
   addMovieReview,
@@ -9,6 +9,7 @@ import {
 
 interface MovieReviewsProps {
   movieId: string;
+  mediaType?: MediaType;
   user: UserProfile | null;
   onRequestSignIn: () => void;
   onNotify: (title: string, subtitle?: string, tone?: 'success' | 'info') => void;
@@ -28,6 +29,7 @@ function formatRelativeDate(timestamp: number): string {
 
 export function MovieReviews({
   movieId,
+  mediaType = 'movie',
   user,
   onRequestSignIn,
   onNotify,
@@ -68,14 +70,18 @@ export function MovieReviews({
     setSubmitting(true);
     setFormError(null);
     try {
-      const saved = (await addMovieReview(movieId, user, rating, trimmed)) as MovieReview;
+      const saved = (await addMovieReview(movieId, user, rating, trimmed, mediaType)) as MovieReview;
       // Ensure immediate display even before snapshot echo
       setReviews((prev) =>
         prev.some((r) => r.id === saved.id) ? prev : [saved, ...prev]
       );
       setComment('');
       setRating(5);
-      onNotify('Review posted', 'Visible to everyone on this movie page', 'success');
+      onNotify(
+        'Review posted',
+        `Visible to everyone on this ${mediaType === 'tv' ? 'series' : 'movie'} page`,
+        'success'
+      );
     } catch (err) {
       setFormError((err as Error)?.message || 'Unable to post review.');
     } finally {
@@ -158,8 +164,12 @@ export function MovieReviews({
             }}
             rows={3}
             maxLength={1000}
-            placeholder="Share your thoughts on this film..."
-            aria-label="Write a movie review"
+            placeholder={
+              mediaType === 'tv'
+                ? 'Share your thoughts on this web series...'
+                : 'Share your thoughts on this film...'
+            }
+            aria-label={mediaType === 'tv' ? 'Write a series review' : 'Write a movie review'}
             className="w-full rounded-xl bg-black/40 border border-white/[0.1] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/25 resize-none"
           />
 
@@ -188,7 +198,7 @@ export function MovieReviews({
       ) : (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-white/[0.03] border border-white/[0.08] p-4">
           <p className="text-xs sm:text-sm text-zinc-400">
-            Sign in with Google to rate this movie and share a public review.
+            Sign in with Google to rate this {mediaType === 'tv' ? 'series' : 'movie'} and share a public review.
           </p>
           <button
             type="button"

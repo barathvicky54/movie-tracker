@@ -305,12 +305,15 @@ export async function disablePushNotifications(uid) {
   }
 }
 
-export async function showBrowserNotification(title, body, movieId) {
+export async function showBrowserNotification(title, body, movieId, mediaType = 'movie') {
   if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
     return false;
   }
 
-  const targetUrl = movieId ? `/?movie=${encodeURIComponent(movieId)}` : '/';
+  const safeType = mediaType === 'tv' ? 'tv' : 'movie';
+  const targetUrl = movieId
+    ? `/?type=${safeType}&id=${encodeURIComponent(movieId)}`
+    : '/';
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration('/firebase-messaging-sw.js');
@@ -355,8 +358,11 @@ export function subscribeToUserLists(uid, onWatchlist, onWatched, onError) {
           const data = d.data();
           return {
             movieId: data.movieId || d.id,
+            mediaType: data.mediaType === 'tv' || data.movie?.mediaType === 'tv' ? 'tv' : 'movie',
             addedAt: typeof data.addedAt === 'number' ? data.addedAt : Date.now(),
-            movie: data.movie || undefined,
+            movie: data.movie
+              ? { ...data.movie, mediaType: data.mediaType === 'tv' || data.movie?.mediaType === 'tv' ? 'tv' : 'movie' }
+              : undefined,
           };
         })
         .sort((a, b) => b.addedAt - a.addedAt);
@@ -377,8 +383,11 @@ export function subscribeToUserLists(uid, onWatchlist, onWatched, onError) {
           const data = d.data();
           return {
             movieId: data.movieId || d.id,
+            mediaType: data.mediaType === 'tv' || data.movie?.mediaType === 'tv' ? 'tv' : 'movie',
             addedAt: typeof data.addedAt === 'number' ? data.addedAt : Date.now(),
-            movie: data.movie || undefined,
+            movie: data.movie
+              ? { ...data.movie, mediaType: data.mediaType === 'tv' || data.movie?.mediaType === 'tv' ? 'tv' : 'movie' }
+              : undefined,
           };
         })
         .sort((a, b) => b.addedAt - a.addedAt);
@@ -399,11 +408,13 @@ export function subscribeToUserLists(uid, onWatchlist, onWatched, onError) {
 
 export async function upsertUserListItem(uid, listName, movie, addedAt = Date.now()) {
   if (!uid || (listName !== 'watchlist' && listName !== 'watched')) return;
+  const mediaType = movie.mediaType === 'tv' ? 'tv' : 'movie';
   const docId = sanitizeDocId(movie.id);
   const payload = stripUndefined({
     movieId: movie.id,
+    mediaType,
     addedAt,
-    movie,
+    movie: { ...movie, mediaType },
   });
 
   const key = userStorageKey(uid, listName);
@@ -460,13 +471,15 @@ export function subscribeToUserReminders(uid, callback) {
   );
 }
 
-export async function saveMovieReminder(uid, movieId, movieTitle, remindAt) {
+export async function saveMovieReminder(uid, movieId, movieTitle, remindAt, mediaType = 'movie') {
   if (!uid || !movieId) return null;
-  const docId = sanitizeDocId(`${uid}_${movieId}`);
+  const safeType = mediaType === 'tv' ? 'tv' : 'movie';
+  const docId = sanitizeDocId(`${uid}_${safeType}_${movieId}`);
   const record = {
     id: docId,
     userId: uid,
     movieId: String(movieId),
+    mediaType: safeType,
     movieTitle: String(movieTitle),
     remindAt: Number(remindAt),
     sent: false,
@@ -548,10 +561,11 @@ export function subscribeToMovieReviews(movieId, callback) {
   );
 }
 
-export async function addMovieReview(movieId, user, rating, comment) {
+export async function addMovieReview(movieId, user, rating, comment, mediaType = 'movie') {
   if (!movieId || !user?.uid) {
     throw new Error('Please sign in to post a review.');
   }
+  const safeType = mediaType === 'tv' ? 'tv' : 'movie';
   const safeMovieId = sanitizeDocId(movieId);
   const cleanComment = String(comment || '').trim().slice(0, 1000);
   const safeRating = Math.min(5, Math.max(1, Math.round(Number(rating))));
@@ -562,6 +576,7 @@ export async function addMovieReview(movieId, user, rating, comment) {
 
   const payload = stripUndefined({
     movieId: safeMovieId,
+    mediaType: safeType,
     userId: user.uid,
     userName: user.displayName || 'Cine Vault Member',
     userEmail: user.email || '',

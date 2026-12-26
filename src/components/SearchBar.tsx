@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { Search, X, Clock, ArrowUpRight, Loader2, SlidersHorizontal } from 'lucide-react';
-import type { DiscoverSortOption } from '../types/movie';
+import type { DiscoverSortOption, MediaFilter } from '../types/movie';
 
 interface SearchBarProps {
   inputRef: React.RefObject<HTMLInputElement | null>;
@@ -13,12 +13,20 @@ interface SearchBarProps {
   genres: string[];
   selectedGenre: string;
   onGenreChange: (genre: string) => void;
+  mediaFilter: MediaFilter;
+  onMediaFilterChange: (value: MediaFilter) => void;
   sortBy: DiscoverSortOption;
   onSortChange: (sort: DiscoverSortOption) => void;
   resultCount: number;
   isSearching?: boolean;
   statusLabel?: string;
 }
+
+const MEDIA_FILTERS: { value: MediaFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'movie', label: 'Movies' },
+  { value: 'tv', label: 'Web Series' },
+];
 
 const DISCOVER_SORTS: { value: DiscoverSortOption; label: string }[] = [
   { value: 'popular', label: 'Popular' },
@@ -38,6 +46,8 @@ export function SearchBar({
   genres,
   selectedGenre,
   onGenreChange,
+  mediaFilter,
+  onMediaFilterChange,
   sortBy,
   onSortChange,
   resultCount,
@@ -78,8 +88,8 @@ export function SearchBar({
               value={query}
               onFocus={() => setFocused(true)}
               onChange={(e) => onQueryChange(e.target.value)}
-              placeholder="Search titles, genres, directors, or years..."
-              aria-label="Search movies"
+              placeholder="Search movies, web series, genres, or years..."
+              aria-label="Search movies and web series"
               className="w-full h-12 pl-11 pr-16 rounded-full glass-surface text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/25 focus:bg-white/[0.08] transition-all"
             />
             <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1">
@@ -147,7 +157,7 @@ export function SearchBar({
 
         <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 shrink-0">
           <p className="text-xs sm:text-sm text-zinc-400 tabular-nums whitespace-nowrap">
-            {statusLabel || `${resultCount} ${resultCount === 1 ? 'film' : 'films'} available`}
+            {statusLabel || `${resultCount} ${resultCount === 1 ? 'title' : 'titles'} available`}
           </p>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -171,8 +181,37 @@ export function SearchBar({
         </div>
       </div>
 
-      {/* Genre Filter Controls */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+      {/* Media Type Toggle & Genre Filter Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div
+          role="tablist"
+          aria-label="Filter by media type"
+          className="inline-flex items-center p-1 rounded-full bg-white/[0.05] border border-white/[0.1] self-start shrink-0"
+        >
+          {MEDIA_FILTERS.map((opt) => {
+            const active = mediaFilter === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onMediaFilterChange(opt.value)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+                  active
+                    ? 'bg-white text-[#09090b] font-semibold shadow-sm'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="hidden sm:block w-px h-5 bg-white/10 shrink-0" aria-hidden="true" />
+
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 no-scrollbar min-w-0">
         {genres.map((genre) => {
           const active = selectedGenre === genre;
           return (
@@ -190,6 +229,7 @@ export function SearchBar({
             </button>
           );
         })}
+        </div>
       </div>
     </div>
   );

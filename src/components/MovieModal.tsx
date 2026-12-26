@@ -18,7 +18,7 @@ import {
 import type { Movie, MovieReminder, UserProfile, WatchProvider } from '../types/movie';
 import { PosterArtwork } from './PosterArtwork';
 import { MovieReviews } from './MovieReviews';
-import { buildWhatsAppShareUrl } from '../utils/shareMovie';
+import { buildWhatsAppShareUrl, getMediaType, getReviewDocKey } from '../utils/shareMovie';
 
 interface MovieModalProps {
   movie: Movie | null;
@@ -128,13 +128,20 @@ export function MovieModal({
 
   if (!movie) return null;
 
+  const mediaType = getMediaType(movie);
+  const isSeries = mediaType === 'tv';
   const wp = movie.watchProviders;
   const hasAnyProviders = Boolean(
     wp && (wp.flatrate.length > 0 || wp.rent.length > 0 || wp.buy.length > 0)
   );
-  const tmdbSearchFallbackUrl = `https://www.themoviedb.org/search?query=${encodeURIComponent(movie.title)}`;
+  const tmdbSearchFallbackUrl = movie.tmdbId
+    ? `https://www.themoviedb.org/${mediaType}/${movie.tmdbId}`
+    : `https://www.themoviedb.org/search?query=${encodeURIComponent(movie.title)}`;
   const hasUpcomingReminder = Boolean(activeReminder && !activeReminder.sent);
   const whatsappUrl = buildWhatsAppShareUrl(movie);
+  const tvSeasonsLabel = isSeries && movie.seasonsCount
+    ? `${movie.seasonsCount} ${movie.seasonsCount === 1 ? 'Season' : 'Seasons'}${movie.episodesCount ? ` · ${movie.episodesCount} Eps` : ''}`
+    : null;
 
   return (
     <div
@@ -232,15 +239,19 @@ export function MovieModal({
                   {movie.rating.toFixed(1)}
                   <span className="text-amber-200/60 font-normal">/ 10</span>
                 </span>
+                <span className={isSeries ? 'text-sky-300 font-medium' : 'text-zinc-300 font-medium'}>
+                  {isSeries ? 'Web Series' : 'Movie'}
+                </span>
+                <span className="text-zinc-600" aria-hidden="true">·</span>
                 <span className="text-zinc-400 tabular-nums">{movie.votes} votes</span>
                 <span className="text-zinc-600" aria-hidden="true">·</span>
-                <span className="tabular-nums">{movie.year}</span>
-                {movie.runtime && movie.runtime !== '—' && (
+                <span className="tabular-nums">{movie.year || '—'}</span>
+                {(tvSeasonsLabel || (movie.runtime && movie.runtime !== '—')) && (
                   <>
                     <span className="text-zinc-600" aria-hidden="true">·</span>
                     <span className="inline-flex items-center gap-1 tabular-nums">
                       <Clock className="w-3 h-3 text-zinc-400" />
-                      {movie.runtime}
+                      {tvSeasonsLabel || movie.runtime}
                     </span>
                   </>
                 )}
@@ -405,7 +416,7 @@ export function MovieModal({
                 <p className="text-xs sm:text-sm text-zinc-400">
                   {movie.source === 'tmdb'
                     ? 'No India or global OTT streaming listings were returned by TMDB for this title.'
-                    : 'Search this movie with live TMDB data enabled to view regional OTT availability.'}
+                    : 'Search this title with live TMDB data enabled to view regional OTT availability.'}
                 </p>
                 <a
                   href={tmdbSearchFallbackUrl}
@@ -431,7 +442,9 @@ export function MovieModal({
 
             <div className="space-y-4">
               <div>
-                <h3 className="text-xs font-semibold text-zinc-400 tracking-wide mb-1">Director</h3>
+                <h3 className="text-xs font-semibold text-zinc-400 tracking-wide mb-1">
+                  {isSeries ? 'Created by' : 'Director'}
+                </h3>
                 <p className="text-sm text-white font-medium">
                   {loadingDetails && movie.director === '—' ? 'Loading...' : movie.director}
                 </p>
@@ -451,7 +464,8 @@ export function MovieModal({
 
           {/* Public Star Ratings & Reviews */}
           <MovieReviews
-            movieId={movie.tmdbId ? String(movie.tmdbId) : movie.id}
+            movieId={getReviewDocKey(movie)}
+            mediaType={mediaType}
             user={user}
             onRequestSignIn={onRequestSignIn}
             onNotify={onNotify}

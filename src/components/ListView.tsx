@@ -7,7 +7,8 @@ import {
   Bell,
   BellOff,
 } from 'lucide-react';
-import type { ListEntry, Movie, MovieReminder, SortOption } from '../types/movie';
+import type { ListEntry, MediaFilter, Movie, MovieReminder, SortOption } from '../types/movie';
+import { getMediaType } from '../utils/shareMovie';
 import { MovieCard } from './MovieCard';
 
 interface ListViewProps {
@@ -16,7 +17,7 @@ interface ListViewProps {
   allMovies: Movie[];
   watchlistCount: number;
   watchedCount: number;
-  remindersByMovieId: Record<string, MovieReminder>;
+  getReminderForMovie: (movie: Movie) => MovieReminder | null;
   notificationsEnabled: boolean;
   isInWatchlist: (id: string) => boolean;
   isWatched: (id: string) => boolean;
@@ -39,13 +40,19 @@ const SORT_LABELS: { value: SortOption; label: string }[] = [
   { value: 'title', label: 'Title A–Z' },
 ];
 
+const MEDIA_FILTERS: { value: MediaFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'movie', label: 'Movies' },
+  { value: 'tv', label: 'Web Series' },
+];
+
 export function ListView({
   mode,
   entries,
   allMovies,
   watchlistCount,
   watchedCount,
-  remindersByMovieId,
+  getReminderForMovie,
   notificationsEnabled,
   isInWatchlist,
   isWatched,
@@ -61,6 +68,7 @@ export function ListView({
 }: ListViewProps) {
   const [sortBy, setSortBy] = useState<SortOption>('dateAdded');
   const [genreFilter, setGenreFilter] = useState('All');
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
 
   const populatedMovies = useMemo(() => {
     const movieMap = new Map(allMovies.map((m) => [m.id, m]));
@@ -84,9 +92,11 @@ export function ListView({
   }, [populatedMovies]);
 
   const sortedItems = useMemo(() => {
-    const filtered = populatedMovies.filter(
-      ({ movie }) => genreFilter === 'All' || movie.genres.includes(genreFilter)
-    );
+    const filtered = populatedMovies.filter(({ movie }) => {
+      const matchesMedia = mediaFilter === 'all' || getMediaType(movie) === mediaFilter;
+      const matchesGenre = genreFilter === 'All' || movie.genres.includes(genreFilter);
+      return matchesMedia && matchesGenre;
+    });
     return [...filtered].sort((a, b) => {
       switch (sortBy) {
         case 'rating':
@@ -102,7 +112,7 @@ export function ListView({
           return b.addedAt - a.addedAt;
       }
     });
-  }, [populatedMovies, genreFilter, sortBy]);
+  }, [populatedMovies, mediaFilter, genreFilter, sortBy]);
 
   const isWatchlist = mode === 'watchlist';
 
@@ -116,8 +126,8 @@ export function ListView({
           </h1>
           <p className="mt-1.5 sm:mt-2 text-sm text-zinc-400">
             {isWatchlist
-              ? 'Films queued for your next screening. Schedule a reminder or mark them watched anytime.'
-              : 'Every film you have finished. Revisit favorites or send one back to your queue.'}
+              ? 'Movies and web series queued for next time. Schedule a reminder or mark them watched anytime.'
+              : 'Every movie and web series you have finished. Revisit favorites or send one back to your queue.'}
           </p>
 
           {isWatchlist && (
@@ -166,8 +176,55 @@ export function ListView({
 
       {/* Filter & Sort Toolbar */}
       {populatedMovies.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4 pb-5 sm:pb-6 mb-6 sm:mb-8 border-b border-white/[0.08]">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+        <div className="space-y-3.5 pb-5 sm:pb-6 mb-6 sm:mb-8 border-b border-white/[0.08]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              role="tablist"
+              aria-label="Filter list by media type"
+              className="inline-flex items-center p-1 rounded-full bg-white/[0.05] border border-white/[0.1] self-start shrink-0"
+            >
+              {MEDIA_FILTERS.map((opt) => {
+                const active = mediaFilter === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setMediaFilter(opt.value)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+                      active
+                        ? 'bg-white text-[#09090b] font-semibold shadow-sm'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2.5 w-full sm:w-auto shrink-0">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <label htmlFor={`sort-${mode}`} className="sr-only">
+                Sort titles
+              </label>
+              <select
+                id={`sort-${mode}`}
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                className="flex-1 sm:flex-initial h-10 px-3.5 pr-8 rounded-full glass-surface text-xs font-medium text-zinc-200 focus:outline-none focus:border-white/25 cursor-pointer bg-[#121215]"
+              >
+                {SORT_LABELS.map((opt) => (
+                  <option key={opt.value} value={opt.value} className="bg-[#0e0e11] text-white">
+                    Sort: {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 no-scrollbar">
             {availableGenres.map((g) => (
               <button
                 key={g}
@@ -183,25 +240,6 @@ export function ListView({
               </button>
             ))}
           </div>
-
-          <div className="flex items-center gap-2.5 w-full sm:w-auto shrink-0">
-            <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-            <label htmlFor={`sort-${mode}`} className="sr-only">
-              Sort movies
-            </label>
-            <select
-              id={`sort-${mode}`}
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortOption)}
-              className="flex-1 sm:flex-initial h-10 px-3.5 pr-8 rounded-full glass-surface text-xs font-medium text-zinc-200 focus:outline-none focus:border-white/25 cursor-pointer bg-[#121215]"
-            >
-              {SORT_LABELS.map((opt) => (
-                <option key={opt.value} value={opt.value} className="bg-[#0e0e11] text-white">
-                  Sort: {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
         </div>
       )}
 
@@ -216,12 +254,12 @@ export function ListView({
             )}
           </div>
           <h2 className="font-display text-xl font-semibold text-white">
-            {isWatchlist ? 'Your Watchlist is empty' : 'No watched films yet'}
+            {isWatchlist ? 'Your Watchlist is empty' : 'No watched titles yet'}
           </h2>
           <p className="mt-2 text-sm text-zinc-400 max-w-sm leading-relaxed">
             {isWatchlist
-              ? 'Search and explore films on Home to save movies into your personal Watchlist.'
-              : 'Once you finish a film from your Watchlist or discovery feed, it will appear here.'}
+              ? 'Search and explore movies and web series on Home to save them into your personal Watchlist.'
+              : 'Once you finish a movie or series from your Watchlist or discovery feed, it will appear here.'}
           </p>
           <button
             type="button"
@@ -229,15 +267,18 @@ export function ListView({
             className="mt-7 inline-flex items-center gap-2 min-h-[44px] px-6 py-3 rounded-full glass-button-primary text-sm font-semibold cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Explore Movies</span>
+            <span>Explore Titles</span>
           </button>
         </div>
       ) : sortedItems.length === 0 ? (
         <div className="rounded-3xl glass-surface py-16 px-6 text-center">
-          <p className="text-sm text-zinc-300">No films match the selected genre filter.</p>
+          <p className="text-sm text-zinc-300">No titles match the selected filters.</p>
           <button
             type="button"
-            onClick={() => setGenreFilter('All')}
+            onClick={() => {
+              setGenreFilter('All');
+              setMediaFilter('all');
+            }}
             className="mt-4 px-5 py-2 rounded-full glass-button text-xs font-medium text-white cursor-pointer"
           >
             Show all
@@ -252,7 +293,7 @@ export function ListView({
               variant={mode}
               isInWatchlist={isInWatchlist(movie.id)}
               isWatched={isWatched(movie.id)}
-              activeReminder={remindersByMovieId[movie.id] || null}
+              activeReminder={getReminderForMovie(movie)}
               onOpenDetails={onOpenDetails}
               onToggleWatchlist={onToggleWatchlist}
               onMarkWatched={onMarkWatched}
