@@ -21,6 +21,8 @@ import {
   signInWithPopup,
   signOut,
   onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence,
 } from 'firebase/auth';
 import {
   getFirestore,
@@ -53,6 +55,9 @@ export const firebaseConfig = {
 
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+if (typeof window !== 'undefined') {
+  setPersistence(auth, browserLocalPersistence).catch(() => {});
+}
 export const db = getFirestore(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -68,6 +73,8 @@ if (typeof window !== 'undefined') {
     })
     .catch(() => {});
 }
+
+const ACTIVE_USER_KEY = 'cinevault.v3.activeUser';
 
 function userStorageKey(uid, bucket) {
   return `cinevault.v3.user.${uid}.${bucket}`;
@@ -129,9 +136,53 @@ export function mapFirebaseUser(firebaseUser) {
   };
 }
 
+export function readCachedActiveUser() {
+  if (typeof window === 'undefined') return null;
+  const cached = safeReadJson(ACTIVE_USER_KEY, null);
+  if (!cached || typeof cached.uid !== 'string' || !cached.uid) return null;
+  return cached;
+}
+
+export function writeCachedActiveUser(profile) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!profile) {
+      window.localStorage.removeItem(ACTIVE_USER_KEY);
+    } else {
+      window.localStorage.setItem(ACTIVE_USER_KEY, JSON.stringify(profile));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function readCachedUserLists(uid) {
+  if (!uid || typeof window === 'undefined') return { watchlist: [], watched: [] };
+  const wl = safeReadJson(userStorageKey(uid, 'watchlist'), []);
+  const wd = safeReadJson(userStorageKey(uid, 'watched'), []);
+  return {
+    watchlist: Array.isArray(wl) ? wl : [],
+    watched: Array.isArray(wd) ? wd : [],
+  };
+}
+
+export function readCachedUserReminders(uid) {
+  if (!uid || typeof window === 'undefined') return [];
+  const items = safeReadJson(userStorageKey(uid, 'reminders'), []);
+  return Array.isArray(items) ? items : [];
+}
+
+export function readCachedUserSearchHistory(uid) {
+  if (!uid || typeof window === 'undefined') return [];
+  const items = safeReadJson(userStorageKey(uid, 'searchHistory'), []);
+  return Array.isArray(items) ? items : [];
+}
+
 export function subscribeToAuthState(callback) {
   return onAuthStateChanged(auth, (firebaseUser) => {
-    callback(mapFirebaseUser(firebaseUser));
+    const mapped = mapFirebaseUser(firebaseUser);
+    writeCachedActiveUser(mapped);
+    callback(mapped);
   });
 }
 
@@ -157,10 +208,13 @@ export function formatAuthError(error) {
 
 export async function signInWithGoogle() {
   const result = await signInWithPopup(auth, googleProvider);
-  return mapFirebaseUser(result.user);
+  const mapped = mapFirebaseUser(result.user);
+  writeCachedActiveUser(mapped);
+  return mapped;
 }
 
 export async function signOutUser() {
+  writeCachedActiveUser(null);
   await signOut(auth);
 }
 
@@ -340,12 +394,90 @@ export async function showBrowserNotification(title, body, movieId, mediaType = 
 /*  User-Specific Watchlist & Watched Subcollections (0 Default Items)        */
 /* -------------------------------------------------------------------------- */
 
-export function subscribeToUserLists(uid, onWatchlist, onWatched, onError) {
+function getPendingIds(uid, listName) {
+  const raw = safeReadJson(userStorageKey(uid, `pending_${listName}`), []);
+  return Array.isArray(raw) ? raw : [];
+}
+
+function addPendingId(uid, listName, movieId) {
+  const current = getPendingIds(uid, listName);
+  if (!current.includes(movieId)) {
+    safeWriteJson(userStorageKey(uid, `pending_${listName}`), [...current, movieId]);
+  }
+}
+
+function removePendingId(uid, listName, movieId) {
+  const current = getPendingIds(uid, listName);
+  if (current.includes(movieId)) {
+    safeWriteJson(
+      userStorageKey(uid, `pending_${listName}`),
+      current.filter((id) => id !== movieId)
+    );
+  }
+}
+
+function mergePendingItems(uid, listName, remoteItems, isFromCache) {
+  const localKey = userStorageKey(uid, listName);
+  const localBackup = safeReadJson(localKey, []);
+  const pendingIds = getPendingIds(uid, listName);
+
+  // Never let an empty initial cache snapshot wipe out a valid local backup
+  if (isFromCache && remoteItems.length === 0 && Array.isArray(localBackup) && localBackup.length > 0) {
+    return localBackup;
+  }
+
+  if (pendingIds.length === 0 || !Array.isArray(localBackup) || localBackup.length === 0) {
+    return remoteItems;
+  }
+
+  const remoteMap = new Map(remoteItems.map((e) => [e.movieId, e]));
+  const merged = [...remoteItems];
+
+  pendingIds.forEach((pendingId) => {
+    if (remoteMap.has(pendingId)) {
+      removePendingId(uid, listName, pendingId);
+    } else {
+      const localItem = localBackup.find((e) => e.movieId === pendingId);
+      if (localItem) {
+        merged.push(localItem);
+      } else {
+        removePendingId(uid, listName, pendingId);
+      }
+    }
+  });
+
+  return merged.sort((a, b) => b.addedAt - a.addedAt);
+}
+
+export function subscribeToUserLists(uid, onWatchlist, onWatched, onError, onReady) {
   if (!uid) {
     onWatchlist([]);
     onWatched([]);
+    if (onReady) onReady();
     return () => {};
   }
+
+  let watchlistSettled = false;
+  let watchedSettled = false;
+  const markSettled = () => {
+    if (watchlistSettled && watchedSettled && onReady) {
+      onReady();
+    }
+  };
+
+  const normalizeItems = (snapshot) =>
+    snapshot.docs
+      .map((d) => {
+        const data = d.data();
+        const mediaType = data.mediaType === 'tv' || data.movie?.mediaType === 'tv' ? 'tv' : 'movie';
+        return {
+          movieId: data.movieId || d.id,
+          mediaType,
+          addedAt: typeof data.addedAt === 'number' ? data.addedAt : Date.now(),
+          movie: data.movie ? { ...data.movie, mediaType } : undefined,
+        };
+      })
+      .sort((a, b) => b.addedAt - a.addedAt);
 
   const watchlistCol = collection(db, 'users', uid, 'watchlist');
   const watchedCol = collection(db, 'users', uid, 'watched');
@@ -353,24 +485,18 @@ export function subscribeToUserLists(uid, onWatchlist, onWatched, onError) {
   const unsubWatchlist = onSnapshot(
     watchlistCol,
     (snapshot) => {
-      const items = snapshot.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            movieId: data.movieId || d.id,
-            mediaType: data.mediaType === 'tv' || data.movie?.mediaType === 'tv' ? 'tv' : 'movie',
-            addedAt: typeof data.addedAt === 'number' ? data.addedAt : Date.now(),
-            movie: data.movie
-              ? { ...data.movie, mediaType: data.mediaType === 'tv' || data.movie?.mediaType === 'tv' ? 'tv' : 'movie' }
-              : undefined,
-          };
-        })
-        .sort((a, b) => b.addedAt - a.addedAt);
-      safeWriteJson(userStorageKey(uid, 'watchlist'), items);
-      onWatchlist(items);
+      const remote = normalizeItems(snapshot);
+      const merged = mergePendingItems(uid, 'watchlist', remote, snapshot.metadata.fromCache);
+      safeWriteJson(userStorageKey(uid, 'watchlist'), merged);
+      onWatchlist(merged);
+      watchlistSettled = true;
+      markSettled();
     },
     (error) => {
-      onWatchlist(safeReadJson(userStorageKey(uid, 'watchlist'), []));
+      const cached = safeReadJson(userStorageKey(uid, 'watchlist'), []);
+      onWatchlist(Array.isArray(cached) ? cached : []);
+      watchlistSettled = true;
+      markSettled();
       if (onError) onError(error);
     }
   );
@@ -378,24 +504,18 @@ export function subscribeToUserLists(uid, onWatchlist, onWatched, onError) {
   const unsubWatched = onSnapshot(
     watchedCol,
     (snapshot) => {
-      const items = snapshot.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            movieId: data.movieId || d.id,
-            mediaType: data.mediaType === 'tv' || data.movie?.mediaType === 'tv' ? 'tv' : 'movie',
-            addedAt: typeof data.addedAt === 'number' ? data.addedAt : Date.now(),
-            movie: data.movie
-              ? { ...data.movie, mediaType: data.mediaType === 'tv' || data.movie?.mediaType === 'tv' ? 'tv' : 'movie' }
-              : undefined,
-          };
-        })
-        .sort((a, b) => b.addedAt - a.addedAt);
-      safeWriteJson(userStorageKey(uid, 'watched'), items);
-      onWatched(items);
+      const remote = normalizeItems(snapshot);
+      const merged = mergePendingItems(uid, 'watched', remote, snapshot.metadata.fromCache);
+      safeWriteJson(userStorageKey(uid, 'watched'), merged);
+      onWatched(merged);
+      watchedSettled = true;
+      markSettled();
     },
     (error) => {
-      onWatched(safeReadJson(userStorageKey(uid, 'watched'), []));
+      const cached = safeReadJson(userStorageKey(uid, 'watched'), []);
+      onWatched(Array.isArray(cached) ? cached : []);
+      watchedSettled = true;
+      markSettled();
       if (onError) onError(error);
     }
   );
@@ -420,11 +540,13 @@ export async function upsertUserListItem(uid, listName, movie, addedAt = Date.no
   const key = userStorageKey(uid, listName);
   const current = safeReadJson(key, []).filter((e) => e.movieId !== movie.id);
   safeWriteJson(key, [payload, ...current]);
+  addPendingId(uid, listName, movie.id);
 
   try {
     await setDoc(doc(db, 'users', uid, listName, docId), payload);
+    removePendingId(uid, listName, movie.id);
   } catch {
-    // Keep uid-scoped local backup
+    // Keep uid-scoped local backup + pending flag so refreshing never drops this item
   }
 }
 
@@ -435,6 +557,7 @@ export async function removeUserListItem(uid, listName, movieId) {
   const key = userStorageKey(uid, listName);
   const next = safeReadJson(key, []).filter((e) => e.movieId !== movieId);
   safeWriteJson(key, next);
+  removePendingId(uid, listName, movieId);
 
   try {
     await deleteDoc(doc(db, 'users', uid, listName, docId));

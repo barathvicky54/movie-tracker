@@ -10,6 +10,10 @@ import {
 } from './services/movieApi';
 import {
   subscribeToAuthState,
+  readCachedActiveUser,
+  readCachedUserLists,
+  readCachedUserReminders,
+  readCachedUserSearchHistory,
   signInWithGoogle,
   signOutUser,
   formatAuthError,
@@ -57,8 +61,82 @@ type PendingAction =
   | null;
 
 const GENRE_NAMES = TMDB_GENRES.map((g) => g.name);
+const ACTIVE_TAB_KEY = 'cinevault.ui.activeTab';
+const HOME_UI_KEY = 'cinevault.ui.home';
+const VALID_TABS = new Set<TabId>(['home', 'watchlist', 'watched']);
+const VALID_MEDIA_FILTERS = new Set<MediaFilter>(['all', 'movie', 'tv']);
+const VALID_DISCOVER_SORTS = new Set<DiscoverSortOption>(['popular', 'rating', 'newest', 'title']);
+
+function readInitialTab(): TabId {
+  if (typeof window === 'undefined') return 'home';
+  const hash = window.location.hash.replace(/^#/, '').toLowerCase();
+  if (VALID_TABS.has(hash as TabId)) {
+    return hash as TabId;
+  }
+  try {
+    const stored = window.sessionStorage.getItem(ACTIVE_TAB_KEY);
+    if (stored && VALID_TABS.has(stored as TabId)) {
+      return stored as TabId;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'home';
+}
+
+function readInitialHomeUi() {
+  const defaults = {
+    query: '',
+    selectedGenre: 'All',
+    mediaFilter: 'all' as MediaFilter,
+    discoverSort: 'popular' as DiscoverSortOption,
+  };
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.sessionStorage.getItem(HOME_UI_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      query: typeof parsed.query === 'string' ? parsed.query : '',
+      selectedGenre:
+        typeof parsed.selectedGenre === 'string' && GENRE_NAMES.includes(parsed.selectedGenre)
+          ? parsed.selectedGenre
+          : 'All',
+      mediaFilter: VALID_MEDIA_FILTERS.has(parsed.mediaFilter)
+        ? (parsed.mediaFilter as MediaFilter)
+        : ('all' as MediaFilter),
+      discoverSort: VALID_DISCOVER_SORTS.has(parsed.discoverSort)
+        ? (parsed.discoverSort as DiscoverSortOption)
+        : ('popular' as DiscoverSortOption),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function syncTabLocation(tab: TabId) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(ACTIVE_TAB_KEY, tab);
+  } catch {
+    // Ignore storage errors
+  }
+  const nextHash = tab === 'home' ? '' : `#${tab}`;
+  const currentHash = window.location.hash;
+  if (currentHash !== nextHash && !currentHash.startsWith('#movie=')) {
+    const nextUrl = `${window.location.pathname}${window.location.search}${nextHash}`;
+    window.history.replaceState(null, '', nextUrl);
+  }
+}
 
 export default function App() {
+  const initialHomeUi = useMemo(() => readInitialHomeUi(), []);
+  const initialCachedUser = useMemo(() => readCachedActiveUser() as UserProfile | null, []);
+  const initialCachedLists = useMemo(
+    () => (initialCachedUser?.uid ? readCachedUserLists(initialCachedUser.uid) : { watchlist: [], watched: [] }),
+    [initialCachedUser]
+  );
+
   const [catalogMovies, setCatalogMovies] = useState<Movie[]>(MOCK_MOVIES as Movie[]);
   const [spotlightMovies, setSpotlightMovies] = useState<Movie[]>(
     () => (MOCK_MOVIES as Movie[]).filter((m) => m.isSpotlight)
@@ -69,19 +147,26 @@ export default function App() {
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [activeTab, setActiveTab] = useState<TabId>(() => readInitialTab());
   const [spotlightIndex, setSpotlightIndex] = useState(0);
-  const [query, setQuery] = useState('');
-  const [selectedGenre, setSelectedGenre] = useState('All');
-  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
-  const [discoverSort, setDiscoverSort] = useState<DiscoverSortOption>('popular');
+  const [query, setQuery] = useState<string>(initialHomeUi.query);
+  const [selectedGenre, setSelectedGenre] = useState<string>(initialHomeUi.selectedGenre);
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>(initialHomeUi.mediaFilter);
+  const [discoverSort, setDiscoverSort] = useState<DiscoverSortOption>(initialHomeUi.discoverSort);
 
-  // Strictly isolated per-user state — always starts completely EMPTY (0 items)
-  const [user, setUser] = useState<UserProfile | null>(null);
-  const [watchlist, setWatchlist] = useState<ListEntry[]>([]);
-  const [watched, setWatched] = useState<ListEntry[]>([]);
-  const [reminders, setReminders] = useState<MovieReminder[]>([]);
-  const [searchHistory, setSearchHistory] = useState<string[]>([]);
+  // Strictly isolated per-user state — hydrates only the matching cached session on refresh
+  // and always starts at 0 items for brand-new accounts.
+  const [user, setUser] = useState<UserProfile | null>(initialCachedUser);
+  const [authReady, setAuthReady] = useState(false);
+  const [listsReady, setListsReady] = useState(false);
+  const [watchlist, setWatchlist] = useState<ListEntry[]>(initialCachedLists.watchlist as ListEntry[]);
+  const [watched, setWatched] = useState<ListEntry[]>(initialCachedLists.watched as ListEntry[]);
+  const [reminders, setReminders] = useState<MovieReminder[]>(() =>
+    initialCachedUser?.uid ? (readCachedUserReminders(initialCachedUser.uid) as MovieReminder[]) : []
+  );
+  const [searchHistory, setSearchHistory] = useState<string[]>(() =>
+    initialCachedUser?.uid ? (readCachedUserSearchHistory(initialCachedUser.uid) as string[]) : []
+  );
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [detailCache, setDetailCache] = useState<Record<string, Movie>>({});
 
@@ -94,6 +179,7 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  const activeUidRef = useRef<string | null>(initialCachedUser?.uid || null);
   const pendingActionRef = useRef<PendingAction>(null);
   const deepLinkHandledRef = useRef(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -152,6 +238,36 @@ export default function App() {
     };
   }, [selectedGenre, discoverSort, mediaFilter, query]);
 
+  // Persist active tab to URL hash / sessionStorage and sync on back/forward
+  useEffect(() => {
+    syncTabLocation(activeTab);
+  }, [activeTab]);
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      const hash = window.location.hash.replace(/^#/, '').toLowerCase();
+      if (VALID_TABS.has(hash as TabId)) {
+        setActiveTab(hash as TabId);
+      } else if (!hash) {
+        setActiveTab('home');
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  // Persist Home browse/search filter state across refreshes
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        HOME_UI_KEY,
+        JSON.stringify({ query, selectedGenre, mediaFilter, discoverSort })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [query, selectedGenre, mediaFilter, discoverSort]);
+
   // Strict user-specific auth listener, Firestore lists, reminders, and first-time welcome modal
   useEffect(() => {
     let unsubscribeLists: (() => void) | null = null;
@@ -167,39 +283,72 @@ export default function App() {
         unsubscribeReminders = null;
       }
 
-      setWatchlist([]);
-      setWatched([]);
-      setReminders([]);
-      setSearchHistory([]);
-      setNotificationsEnabled(false);
-      setUser(firebaseUser);
+      setAuthReady(true);
 
       if (!firebaseUser) {
+        activeUidRef.current = null;
+        setUser(null);
+        setWatchlist([]);
+        setWatched([]);
+        setReminders([]);
+        setSearchHistory([]);
+        setNotificationsEnabled(false);
+        setListsReady(true);
         setWelcomeOpen(false);
         return;
       }
 
-      // Profile check for first-time login Welcome popup (`hasSeenWelcome`)
-      const profile = await ensureUserProfile(firebaseUser);
-      setNotificationsEnabled(Boolean(profile.notificationsEnabled));
-      if (!profile.hasSeenWelcome) {
-        setWelcomeOpen(true);
+      const isSameUser = activeUidRef.current === firebaseUser.uid;
+      activeUidRef.current = firebaseUser.uid;
+      setUser(firebaseUser);
+
+      // Preserve the current user's cached lists seamlessly on refresh (no flash to 0),
+      // and strictly swap to only the new user's lists when switching accounts.
+      if (!isSameUser) {
+        const cachedLists = readCachedUserLists(firebaseUser.uid);
+        setWatchlist(cachedLists.watchlist as ListEntry[]);
+        setWatched(cachedLists.watched as ListEntry[]);
+        setReminders(readCachedUserReminders(firebaseUser.uid) as MovieReminder[]);
+        setSearchHistory(readCachedUserSearchHistory(firebaseUser.uid) as string[]);
+        setNotificationsEnabled(false);
       }
+
+      setListsReady(false);
+
+      // Profile check for first-time login Welcome popup (`hasSeenWelcome`)
+      ensureUserProfile(firebaseUser).then((profile) => {
+        if (activeUidRef.current !== firebaseUser.uid) return;
+        setNotificationsEnabled(Boolean(profile.notificationsEnabled));
+        if (!profile.hasSeenWelcome) {
+          setWelcomeOpen(true);
+        }
+      });
 
       unsubscribeLists = subscribeToUserLists(
         firebaseUser.uid,
-        (items: ListEntry[]) => setWatchlist(items),
-        (items: ListEntry[]) => setWatched(items),
-        () => {}
+        (items: ListEntry[]) => {
+          if (activeUidRef.current === firebaseUser.uid) setWatchlist(items);
+        },
+        (items: ListEntry[]) => {
+          if (activeUidRef.current === firebaseUser.uid) setWatched(items);
+        },
+        () => {},
+        () => {
+          if (activeUidRef.current === firebaseUser.uid) setListsReady(true);
+        }
       );
 
       unsubscribeReminders = subscribeToUserReminders(
         firebaseUser.uid,
-        (items: MovieReminder[]) => setReminders(items)
+        (items: MovieReminder[]) => {
+          if (activeUidRef.current === firebaseUser.uid) setReminders(items);
+        }
       );
 
       const history = await loadUserSearchHistory(firebaseUser.uid);
-      setSearchHistory(history as string[]);
+      if (activeUidRef.current === firebaseUser.uid) {
+        setSearchHistory(history as string[]);
+      }
     });
 
     return () => {
@@ -701,6 +850,7 @@ export default function App() {
   const handleSignOut = useCallback(async () => {
     try {
       pendingActionRef.current = null;
+      activeUidRef.current = null;
       await signOutUser();
       setUser(null);
       setWatchlist([]);
@@ -708,7 +858,14 @@ export default function App() {
       setReminders([]);
       setSearchHistory([]);
       setWelcomeOpen(false);
+      setListsReady(true);
       setActiveTab('home');
+      try {
+        window.sessionStorage.removeItem(ACTIVE_TAB_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
       pushToast('Signed out', 'Your account data is kept private', 'info');
     } catch {
       pushToast('Could not sign out', 'Please try again', 'info');
@@ -717,6 +874,7 @@ export default function App() {
 
   const handleTabChange = useCallback((tab: TabId) => {
     setActiveTab(tab);
+    syncTabLocation(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -882,6 +1040,7 @@ export default function App() {
             watchedCount={watched.length}
             getReminderForMovie={getReminderForMovie}
             notificationsEnabled={notificationsEnabled}
+            isLoading={!authReady || (Boolean(user) && !listsReady)}
             isInWatchlist={isInWatchlist}
             isWatched={isWatched}
             onOpenDetails={handleOpenMovie}
@@ -905,6 +1064,7 @@ export default function App() {
             watchedCount={watched.length}
             getReminderForMovie={getReminderForMovie}
             notificationsEnabled={notificationsEnabled}
+            isLoading={!authReady || (Boolean(user) && !listsReady)}
             isInWatchlist={isInWatchlist}
             isWatched={isWatched}
             onOpenDetails={handleOpenMovie}

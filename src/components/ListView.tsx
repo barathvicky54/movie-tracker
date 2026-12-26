@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
   CheckCircle2,
@@ -6,6 +6,7 @@ import {
   SlidersHorizontal,
   Bell,
   BellOff,
+  Loader2,
 } from 'lucide-react';
 import type { ListEntry, MediaFilter, Movie, MovieReminder, SortOption } from '../types/movie';
 import { getMediaType } from '../utils/shareMovie';
@@ -19,6 +20,7 @@ interface ListViewProps {
   watchedCount: number;
   getReminderForMovie: (movie: Movie) => MovieReminder | null;
   notificationsEnabled: boolean;
+  isLoading?: boolean;
   isInWatchlist: (id: string) => boolean;
   isWatched: (id: string) => boolean;
   onOpenDetails: (movie: Movie) => void;
@@ -46,6 +48,24 @@ const MEDIA_FILTERS: { value: MediaFilter; label: string }[] = [
   { value: 'tv', label: 'Web Series' },
 ];
 
+const VALID_SORTS = new Set<SortOption>(['dateAdded', 'rating', 'ratingLow', 'year', 'title']);
+const VALID_MEDIA_FILTERS = new Set<MediaFilter>(['all', 'movie', 'tv']);
+
+function readListUiState(mode: 'watchlist' | 'watched') {
+  try {
+    const raw = window.sessionStorage.getItem(`cinevault.ui.${mode}`);
+    if (!raw) return { sortBy: 'dateAdded' as SortOption, genreFilter: 'All', mediaFilter: 'all' as MediaFilter };
+    const parsed = JSON.parse(raw);
+    return {
+      sortBy: VALID_SORTS.has(parsed.sortBy) ? (parsed.sortBy as SortOption) : ('dateAdded' as SortOption),
+      genreFilter: typeof parsed.genreFilter === 'string' && parsed.genreFilter ? parsed.genreFilter : 'All',
+      mediaFilter: VALID_MEDIA_FILTERS.has(parsed.mediaFilter) ? (parsed.mediaFilter as MediaFilter) : ('all' as MediaFilter),
+    };
+  } catch {
+    return { sortBy: 'dateAdded' as SortOption, genreFilter: 'All', mediaFilter: 'all' as MediaFilter };
+  }
+}
+
 export function ListView({
   mode,
   entries,
@@ -54,6 +74,7 @@ export function ListView({
   watchedCount,
   getReminderForMovie,
   notificationsEnabled,
+  isLoading = false,
   isInWatchlist,
   isWatched,
   onOpenDetails,
@@ -66,9 +87,27 @@ export function ListView({
   onToggleNotifications,
   onExploreHome,
 }: ListViewProps) {
-  const [sortBy, setSortBy] = useState<SortOption>('dateAdded');
-  const [genreFilter, setGenreFilter] = useState('All');
-  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
+  const [sortBy, setSortBy] = useState<SortOption>(() => readListUiState(mode).sortBy);
+  const [genreFilter, setGenreFilter] = useState<string>(() => readListUiState(mode).genreFilter);
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>(() => readListUiState(mode).mediaFilter);
+
+  useEffect(() => {
+    const saved = readListUiState(mode);
+    setSortBy(saved.sortBy);
+    setGenreFilter(saved.genreFilter);
+    setMediaFilter(saved.mediaFilter);
+  }, [mode]);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        `cinevault.ui.${mode}`,
+        JSON.stringify({ sortBy, genreFilter, mediaFilter })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [mode, sortBy, genreFilter, mediaFilter]);
 
   const populatedMovies = useMemo(() => {
     const movieMap = new Map(allMovies.map((m) => [m.id, m]));
@@ -244,7 +283,12 @@ export function ListView({
       )}
 
       {/* Grid or Empty State */}
-      {populatedMovies.length === 0 ? (
+      {populatedMovies.length === 0 && isLoading ? (
+        <div className="rounded-3xl glass-surface py-16 sm:py-20 px-6 flex flex-col items-center justify-center text-center">
+          <Loader2 className="w-6 h-6 text-zinc-400 animate-spin mb-3" />
+          <p className="text-sm text-zinc-400">Syncing your library...</p>
+        </div>
+      ) : populatedMovies.length === 0 ? (
         <div className="rounded-3xl glass-surface py-16 sm:py-20 px-6 flex flex-col items-center justify-center text-center">
           <div className="w-14 h-14 rounded-2xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center mb-5">
             {isWatchlist ? (
